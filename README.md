@@ -52,6 +52,47 @@ uv run researchdesk-ingest --search "How long does a Pro customer have to return
 
 `uv run researchdesk-ingest --dry-run` shows what would be written without writing anything. To use Pinecone instead, set `VECTOR_STORE=pinecone` and `PINECONE_API_KEY` in `.env` and run the ingest again.
 
+## Internal API and MCP server
+
+Some answers need live records, not documents: an order's delivery date, a customer's tier on that date, today's price. `services/internal-api` is a mock of Halvora's internal systems (a FastAPI app with fake data) and an MCP server that wraps it. It is its own uv project, because it runs on the MCP 2 SDK.
+
+| MCP tool | REST call | Returns |
+|---|---|---|
+| `get_order_status(order_id)` | `GET /orders/{id}` | status, items and prices paid, carrier, estimated and actual delivery, tracking events |
+| `get_customer_tier(customer_id, on_date?)` | `GET /customers/{id}/tier?on=` | tier on that date, today's tier and the full history |
+| `get_product_price(sku, on_date?)` | `GET /products/{sku}/price?on=` | list price, the price after any promotion, when the promotion ends |
+| `get_sla(tier? \| customer_id?)` | `GET /sla/{tier}`, `GET /customers/{id}/sla` | response and resolution targets, refund window; contract terms where they beat the standard table |
+
+The tools are read-only and call the API over HTTP. Errors come back as short reasons the model can act on (`order_not_found: ...`, `unavailable: ...`). Records are generated from a fixed seed relative to today, and a few are pinned for the demo:
+
+| Record | Scenario |
+|---|---|
+| Order 1042 | Pro customer, robot vacuum delivered 20 days ago: inside the 30-day window |
+| Order 1077 | Customer upgraded to Pro 3 days ago, after delivery: Basic terms still apply |
+| Order 1013 | Delivered before 1 July 2026: refund policy v1 applies |
+| Order 1200 | Enterprise contract customer, 50 days after delivery: past the standard 45 days, inside the contract's 60 |
+| Order 1105 | Delayed 6 working days past its estimate: carrier investigation is due |
+| HV-620 | On sale at $349; the spec sheet lists $399 |
+
+Run it:
+
+```bash
+cd services/internal-api
+uv sync
+uv run halvora-api        # REST API on http://127.0.0.1:8100 (docs at /docs)
+uv run halvora-mcp        # MCP server on http://127.0.0.1:8101/mcp, in a second terminal
+```
+
+Try it with the MCP Inspector:
+
+```bash
+npx @modelcontextprotocol/inspector --cli http://127.0.0.1:8101/mcp --transport http --method tools/list
+npx @modelcontextprotocol/inspector --cli http://127.0.0.1:8101/mcp --transport http \
+  --method tools/call --tool-name get_order_status --tool-arg order_id=1042
+```
+
+For a local client over stdio (the API must still be running), the command is `uv --directory services/internal-api run halvora-mcp --transport stdio`. Settings: `INTERNAL_API_URL`, `INTERNAL_API_TOKEN` (optional bearer token; the MCP server sends it), `HALVORA_AS_OF` (pin "today" for the fake data), `MCP_ALLOWED_HOSTS` (when the server is not on localhost).
+
 ## Tests
 
 ```bash
@@ -59,6 +100,7 @@ uv run pytest                              # unit tests; no models, no network
 RUN_MODEL_TESTS=1 uv run pytest -m models  # retrieval quality with the real local models
 RUN_LIVE_TESTS=1 uv run pytest -m live     # smoke test against your Pinecone index (2 rerank requests)
 uv run ruff check . && uv run ruff format --check .
+cd services/internal-api && uv run pytest     # internal API and MCP server
 ```
 
 ## License

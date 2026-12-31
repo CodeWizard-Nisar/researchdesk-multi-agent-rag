@@ -1,0 +1,47 @@
+[project]
+name = "halvora-internal-api"
+version = "0.1.0"
+description = "Mock Halvora internal API (orders, customers, prices, SLAs) and the MCP server that wraps it."
+authors = [
+    { name = "CodeWizard-Nisar", email = "m.nisarshinwar29@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.170",
+    "httpx>=0.28",
+    "mcp>=2.4.1",
+    "pydantic-settings>=2.16",
+    "uvicorn[standard]>=0.58",
+]
+
+[project.scripts]
+halvora-api = "halvora_api.api:main"
+halvora-mcp = "halvora_api.mcp_server:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "halvora_api"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "SIM", "RUF"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
