@@ -28,3 +28,7 @@ Thumbs.db
 # Local run output
 runs/
 *.log
+
+# Local vector store and model cache
+.chroma/
+.cache/

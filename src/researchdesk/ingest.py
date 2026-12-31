@@ -1,7 +1,7 @@
-"""Load the corpus into Pinecone. Safe to re-run.
+"""Load the corpus into the vector store (local Chroma or Pinecone). Safe to re-run.
 
     uv run researchdesk-ingest              # create the index if needed, upsert, remove stale chunks
-    uv run researchdesk-ingest --dry-run    # show what would change, without calling Pinecone
+    uv run researchdesk-ingest --dry-run    # show what would change, without writing anything
     uv run researchdesk-ingest --search "refund window for Pro customers" --current-only
 
 Chunk ids are deterministic (doc id + chunk number), so a re-run overwrites the same
@@ -18,7 +18,7 @@ from pathlib import Path
 from .chunking import Chunk, chunk_corpus
 from .config import get_settings
 from .retrieval import Retriever, SearchFilter, format_hits
-from .store import VectorStore, pinecone_store_from_settings
+from .store import VectorStore, store_from_settings
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ def ingest(store: VectorStore, chunks: list[Chunk]) -> IngestReport:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Load the Halvora corpus into Pinecone.")
+    parser = argparse.ArgumentParser(description="Load the Halvora corpus into the vector store.")
     parser.add_argument("--corpus", type=Path, default=None, help="corpus folder (default: CORPUS_DIR or corpus)")
     parser.add_argument("--dry-run", action="store_true", help="chunk the corpus and print a summary only")
     parser.add_argument("--search", metavar="QUERY", help="run a test search instead of ingesting")
@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.search:
         retriever = Retriever(
-            pinecone_store_from_settings(settings),
+            store_from_settings(settings),
             top_k=settings.search_top_k,
             top_n=settings.rerank_top_n,
             rerank_enabled=settings.rerank_enabled,
@@ -80,19 +80,25 @@ def main(argv: list[str] | None = None) -> None:
     if args.dry_run:
         current = sum(1 for c in chunks if c.metadata["is_current"])
         print(f"{docs} documents -> {len(chunks)} chunks ({current} current, {len(chunks) - current} superseded)")
-        print(f"would write to index {settings.pinecone_index!r}, namespace {settings.pinecone_namespace!r}")
+        where = (
+            f"Pinecone index {settings.pinecone_index!r}, namespace {settings.pinecone_namespace!r}"
+            if settings.vector_store == "pinecone"
+            else f"local Chroma store in {settings.chroma_dir}/"
+        )
+        print(f"would write to {where}")
         return
 
     started = time.perf_counter()
-    report = ingest(pinecone_store_from_settings(settings), chunks)
+    report = ingest(store_from_settings(settings), chunks)
     took = time.perf_counter() - started
     if report.index_created:
-        print(f"created index {settings.pinecone_index!r}")
+        print(f"created the {settings.vector_store} index")
     print(
         f"upserted {report.upserted} chunks from {report.documents} documents, "
         f"removed {report.deleted} stale chunks, in {took:.1f}s"
     )
-    print("Pinecone applies writes in the background; searches may take a few seconds to see them.")
+    if settings.vector_store == "pinecone":
+        print("Pinecone applies writes in the background; searches may take a few seconds to see them.")
 
 
 if __name__ == "__main__":

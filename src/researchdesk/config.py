@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -14,6 +15,23 @@ class Settings(BaseSettings):
     # Target chunk size. Sections longer than this are split at paragraph breaks.
     chunk_max_tokens: int = Field(default=400, ge=100, le=1500)
 
+    # --- Vector store ----------------------------------------------------------------
+    # "local": Chroma on disk plus small open models, no account needed.
+    # "pinecone": a Pinecone index with hosted embedding and rerank (needs PINECONE_API_KEY).
+    vector_store: Literal["local", "pinecone"] = "local"
+    search_top_k: int = Field(default=20, ge=1, le=100)
+    rerank_top_n: int = Field(default=5, ge=1, le=20)
+    # Turn off to keep plain similarity order. On Pinecone this saves rerank requests
+    # (the free Starter plan includes 500 a month).
+    rerank_enabled: bool = True
+
+    # --- Local store -----------------------------------------------------------------
+    chroma_dir: str = ".chroma"
+    # Models download here on first use (about 150 MB). Empty means fastembed's default.
+    model_cache_dir: str = ".cache/models"
+    local_embed_model: str = "BAAI/bge-small-en-v1.5"
+    local_rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+
     # --- Pinecone --------------------------------------------------------------------
     pinecone_api_key: SecretStr | None = None
     pinecone_index: str = "researchdesk"
@@ -23,11 +41,6 @@ class Settings(BaseSettings):
     pinecone_region: str = "us-east-1"
     embed_model: str = "llama-text-embed-v2"
     rerank_model: str = "bge-reranker-v2-m3"
-    # The Starter plan includes 500 rerank requests a month. Turn this off during development
-    # to save them; results then keep Pinecone's similarity order.
-    rerank_enabled: bool = True
-    search_top_k: int = Field(default=20, ge=1, le=100)
-    rerank_top_n: int = Field(default=5, ge=1, le=20)
 
 
 @lru_cache

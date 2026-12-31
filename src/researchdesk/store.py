@@ -151,3 +151,12 @@ def pinecone_store_from_settings(settings: Any) -> PineconeStore:
         cloud=settings.pinecone_cloud,
         region=settings.pinecone_region,
     )
+
+
+def store_from_settings(settings: Any) -> VectorStore:
+    """The store VECTOR_STORE selects: "local" (Chroma) or "pinecone"."""
+    if settings.vector_store == "pinecone":
+        return pinecone_store_from_settings(settings)
+    from .local_store import local_store_from_settings
+
+    return local_store_from_settings(settings)

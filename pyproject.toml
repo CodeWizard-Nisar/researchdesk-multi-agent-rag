@@ -8,6 +8,8 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "chromadb>=1.5.9",
+    "fastembed>=0.10.1",
     "pinecone>=11.1.0",
     "pydantic>=2.13",
     "pydantic-settings>=2.16",
@@ -45,4 +47,5 @@ asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 markers = [
     "live: calls the real Pinecone index; runs only with RUN_LIVE_TESTS=1 and PINECONE_API_KEY set",
+    "models: runs the real local embedding and rerank models; runs only with RUN_MODEL_TESTS=1",
 ]

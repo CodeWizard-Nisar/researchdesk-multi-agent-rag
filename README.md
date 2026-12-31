@@ -1,10 +1,10 @@
 # ResearchDesk
 
-A multi-agent RAG assistant over a company's internal knowledge. A **Research agent** finds evidence in Pinecone and looks up live data through an MCP server; a **QA Reviewer** checks every claim against its sources and approves the answer or sends it back once with fixes. The result is a cited answer, shown in a React app.
+A multi-agent RAG assistant over a company's internal knowledge. A **Research agent** finds evidence in a vector store (Pinecone, or Chroma on your own machine) and looks up live data through an MCP server; a **QA Reviewer** checks every claim against its sources and approves the answer or sends it back once with fixes. The result is a cited answer, shown in a React app.
 
 The company, its documents and its data are fake: **Halvora**, a small maker of smart home devices.
 
-> Work in progress. Done so far: the document corpus, chunking, and ingestion into Pinecone with filtered search and reranking. The internal API and MCP server, the two agents, the API and the React app follow.
+> Work in progress. Done so far: the document corpus, chunking, and ingestion with filtered search and reranking, on a local store or Pinecone. The internal API and MCP server, the two agents, the API and the React app follow.
 
 ## The corpus
 
@@ -23,30 +23,41 @@ There are two versions of the refund policy. Version 1.0 (March 2025) gives ever
 
 ## Retrieval
 
+Two interchangeable vector stores, chosen with `VECTOR_STORE`:
+
+| | `local` (default) | `pinecone` |
+|---|---|---|
+| Storage and search | Chroma, saved in `.chroma/` | Pinecone serverless index |
+| Embedding | `BAAI/bge-small-en-v1.5`, runs on your machine | `llama-text-embed-v2`, hosted by Pinecone |
+| Rerank | `Xenova/ms-marco-MiniLM-L-6-v2`, runs on your machine | `bge-reranker-v2-m3`, hosted by Pinecone |
+| Needs | nothing; the models download once (about 150 MB) | a Pinecone API key |
+
+Both use the same metadata filter syntax, so the rest of the app doesn't know which one it's talking to. The Pinecone backend is covered by unit tests with a mocked client; its live smoke test needs your own key.
+
 - **Chunking:** each document is split at its `##` headings and short sections are packed together up to about 400 tokens. Every chunk starts with the document's title, version and date.
-- **Index:** a Pinecone index with integrated embedding (`llama-text-embed-v2`), so Pinecone embeds the text on write and on search.
-- **Search:** filtered by metadata, top 20 by similarity, then reranked to the best 5 with `bge-reranker-v2-m3`.
+- **Search:** filtered by metadata, top 20 by similarity, then reranked to the best 5.
 - **Current version only:** ingestion marks the newest version of each document family that is in force as `is_current`. A search can ask for current documents only, or for the version that applied on a given date (for example, the date an order was delivered).
 - **Saving rerank calls:** the free Pinecone plan includes 500 rerank requests a month. Set `RERANK_ENABLED=false` while developing to keep Pinecone's similarity order instead. If the monthly limit is reached, search carries on without reranking and says so.
 
 ## Quick start
 
-Requires Python 3.12 and [uv](https://docs.astral.sh/uv/), and a free [Pinecone](https://www.pinecone.io/) account.
+Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-cp .env.example .env               # then set PINECONE_API_KEY
+cp .env.example .env               # the defaults use the local store; no keys needed yet
 uv sync
 uv run researchdesk-ingest         # creates the index on first run; safe to re-run
 uv run researchdesk-ingest --search "How long does a Pro customer have to return a product?" --current-only
 ```
 
-`uv run researchdesk-ingest --dry-run` shows what would be written without calling Pinecone.
+`uv run researchdesk-ingest --dry-run` shows what would be written without writing anything. To use Pinecone instead, set `VECTOR_STORE=pinecone` and `PINECONE_API_KEY` in `.env` and run the ingest again.
 
 ## Tests
 
 ```bash
-uv run pytest                      # unit tests; Pinecone is replaced by an in-memory fake
-RUN_LIVE_TESTS=1 uv run pytest -m live   # smoke test against your Pinecone index (2 rerank requests)
+uv run pytest                              # unit tests; no models, no network
+RUN_MODEL_TESTS=1 uv run pytest -m models  # retrieval quality with the real local models
+RUN_LIVE_TESTS=1 uv run pytest -m live     # smoke test against your Pinecone index (2 rerank requests)
 uv run ruff check . && uv run ruff format --check .
 ```
 
