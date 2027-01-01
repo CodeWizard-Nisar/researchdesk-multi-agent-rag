@@ -11,6 +11,7 @@ calls in `session.py`.
 
 import asyncio
 import json
+import weakref
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
@@ -70,9 +71,13 @@ def _invalid(e: ValidationError) -> ToolError:
     return ToolError(f"invalid_argument: {details}")
 
 
+# The local store embeds on the CPU and Chroma is not built for concurrent use, so one search at a time
+# per retriever, across every question that uses it (the web API runs several at once).
+_SEARCH_LOCKS: "weakref.WeakKeyDictionary[Retriever, asyncio.Lock]" = weakref.WeakKeyDictionary()
+
+
 def search_tool(retriever: Retriever | None, evidence: EvidenceLog) -> BetaAsyncFunctionTool:
-    # The local store embeds on the CPU and Chroma is not built for concurrent use, so one search at a time.
-    lock = asyncio.Lock()
+    lock = _SEARCH_LOCKS.setdefault(retriever, asyncio.Lock()) if retriever is not None else asyncio.Lock()
 
     async def search_documents(**kwargs: Any) -> str:
         if retriever is None:

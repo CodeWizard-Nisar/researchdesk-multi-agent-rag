@@ -65,8 +65,24 @@ class Settings(BaseSettings):
     # "Today" for the agents. Set it to the same HALVORA_AS_OF the internal API uses, if you pin that.
     as_of: date | None = Field(default=None, validation_alias=AliasChoices("HALVORA_AS_OF", "AS_OF"))
 
+    # --- Web API ---------------------------------------------------------------------
+    api_host: str = "127.0.0.1"
+    api_port: int = 8200
+    # Optional. When set, every /api request except /api/health needs `Authorization: Bearer <token>`.
+    api_token: SecretStr | None = None
+    # Comma-separated origins allowed to call the API from a browser (the React dev server by default).
+    cors_origins: str = "http://localhost:5173"
+    # Each question is saved here as JSON, with its progress events.
+    runs_dir: str = "runs"
+    # Questions answered at the same time; the rest wait their turn, up to max_queued_runs.
+    max_concurrent_runs: int = Field(default=2, ge=1, le=20)
+    max_queued_runs: int = Field(default=10, ge=0, le=1000)
+
     def today(self) -> date:
         return self.as_of or date.today()
+
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
 
 @lru_cache

@@ -4,7 +4,7 @@ A multi-agent RAG assistant over a company's internal knowledge. A **Research ag
 
 The company, its documents and its data are fake: **Halvora**, a small maker of smart home devices.
 
-> Work in progress. Done so far: the document corpus, chunking, and ingestion with filtered search and reranking, on a local store or Pinecone; the internal API and its MCP server; the two agents, on Claude Managed Agents, with a command line. The web API and the React app follow.
+> Work in progress. Done so far: the document corpus, chunking, and ingestion with filtered search and reranking, on a local store or Pinecone; the internal API and its MCP server; the two agents, on Claude Managed Agents, with a command line; the web API. The React app follows.
 
 ## The corpus
 
@@ -131,6 +131,30 @@ uv run researchdesk-agents ask "Can the customer on order 1077 still return thei
 ```
 
 It prints the answer with its sources, each review's verdict and fixes, the cost, and a link to each session in the Claude Console, where you can replay every tool call. Claude Opus 5.6 needs 30-day data retention on your Anthropic account. To use other models, set `RESEARCH_MODEL` or `REVIEWER_MODEL` and run `setup` again.
+
+While it works, `ask` prints each stage and tool call: which searches ran, which records were looked up, and the source ids each one returned.
+
+## Web API
+
+The API the React app uses. A question takes minutes, so asking returns a run id at once; the run is answered in the background, and its events stream reports each step until the answer is ready.
+
+```bash
+uv run researchdesk-api    # http://127.0.0.1:8200, interactive docs at /docs
+```
+
+| Call | Does |
+|---|---|
+| `POST /api/runs` `{"question": "..."}` | Starts a run. `202` with the run; `409` if the agents are not set up; `429` if too many questions are waiting |
+| `GET /api/runs/{id}/events` | Server-sent events: every step so far, then each new one as it happens, then a final `result` event with the whole run |
+| `GET /api/runs/{id}` | The run: status, answer, claims, cited sources, reviews, cost, Console links |
+| `GET /api/runs` | Recent runs, newest first |
+| `GET /api/health` | Whether the agents are set up and the MCP server is reachable |
+
+The events are `status` (queued, running, then how it ended), `stage` (research, review, revision, second_review), `session` (with its Console link) and `tool` (started, then done with the source ids it returned, or error). Each has a sequence number as its SSE id, so a client that reconnects with `Last-Event-ID` gets only what it missed.
+
+A run ends as `approved`, `approved_after_revision`, `not_approved` (it still has the answer and the reviewer's findings), `failed` (with a reason to show) or `interrupted` (the server stopped mid-run). Each run is saved to `runs/<id>.json` with its events, and is there again after a restart.
+
+Settings: `API_HOST` and `API_PORT`; `MAX_CONCURRENT_RUNS` (2) and `MAX_QUEUED_RUNS` (10), which bound what a burst of questions can spend; `CORS_ORIGINS` (the React dev server by default); `API_TOKEN`, which when set makes every call except `/api/health` require `Authorization: Bearer <token>`. The server listens on localhost only by default. Every question spends Claude credits, so set `API_TOKEN` before you open it up to anyone else.
 
 ## Tests
 

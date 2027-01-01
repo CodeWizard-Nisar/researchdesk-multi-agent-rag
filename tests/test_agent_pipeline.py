@@ -254,3 +254,24 @@ async def test_a_failed_setup_resumes_without_duplicates(tmp_path):
     assert report == {"environment": "kept", "research": "unchanged", "reviewer": "created"}
     assert len(failing.environments_created) == 1
     assert deployment.research.id == "agent_1"
+
+
+async def test_progress_events_follow_the_run():
+    sessions = ScriptedSessions(
+        research=[[LOOKUP, ("submit_answer", answer("Delivered [D9].", ["D9"])), ("submit_answer", answer())], []],
+        reviewer=[[("submit_review", review("revise", ["fix"]))]],
+    )
+    events = []
+    await desk(sessions).ask("q", on_event=lambda e: events.append(e.to_dict()))
+
+    stages = [e["stage"] for e in events if e["kind"] == "stage"]
+    assert stages == ["research", "review", "revision"]
+    assert [e["role"] for e in events if e["kind"] == "session"] == ["research", "reviewer"]
+    tools = [(e["role"], e["tool"], e["status"], e.get("detail")) for e in events if e["kind"] == "tool"]
+    assert tools[:2] == [
+        ("research", "get_order_status", "started", None),
+        ("research", "get_order_status", "done", "R1"),
+    ]
+    # A rejected submission reports its error; the reviewer's call is reported too.
+    assert tools[3][:3] == ("research", "submit_answer", "error") and "D9" in tools[3][3]
+    assert ("reviewer", "submit_review", "done", None) in tools

@@ -9,22 +9,18 @@ credentials: `ant auth login`, or ANTHROPIC_API_KEY in the environment or in .en
 
 import argparse
 import asyncio
+import json
 import logging
 import sys
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
 import anthropic
-from mcp import Client
 
 from ..config import Settings, get_settings
-from ..retrieval import Retriever
-from ..store import store_from_settings
 from .evidence import EvidenceLog
-from .pipeline import AnswerResult, ResearchDesk
-from .provision import Deployment, provision
-from .session import SessionDriver
+from .pipeline import AnswerResult, Progress
+from .provision import provision
+from .runtime import Runtime, UsageError, connect_mcp, make_client
 from .tools import agent_tool_definitions, research_tools, review_tools
 
 STATUS_TEXT = {
@@ -35,27 +31,21 @@ STATUS_TEXT = {
 }
 
 
-class UsageError(Exception):
-    """A problem the person running the command can fix; printed without a traceback."""
+STAGE_TEXT = {
+    "research": "Research agent is looking into it",
+    "review": "QA Reviewer is checking the draft",
+    "revision": "Sent back: the Research agent is revising",
+    "second_review": "QA Reviewer is checking the revision",
+}
 
 
-@asynccontextmanager
-async def connect_mcp(url: str) -> AsyncIterator[Client]:
-    async with AsyncExitStack() as stack:
-        try:
-            client = await stack.enter_async_context(Client(url))
-        except Exception as e:
-            raise UsageError(
-                f"Could not reach the MCP server at {url}. Start the internal API and the MCP server "
-                f"(see services/internal-api), or set MCP_URL. ({type(e).__name__})"
-            ) from e
-        yield client
-
-
-def make_client(settings: Settings) -> anthropic.AsyncAnthropic:
-    if settings.anthropic_api_key:
-        return anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key.get_secret_value())
-    return anthropic.AsyncAnthropic()
+def print_progress(event: Progress) -> None:
+    if event.kind == "stage":
+        print(f"- {STAGE_TEXT[event.stage]}", flush=True)
+    elif event.kind == "tool" and event.status != "started":
+        args = json.dumps(event.input, default=str) if event.input else ""
+        outcome = event.detail if event.status == "done" else f"error: {event.detail}"
+        print(f"    {event.tool} {args}{f' -> {outcome}' if outcome else ''}", flush=True)
 
 
 async def setup(settings: Settings) -> None:
@@ -79,7 +69,7 @@ async def setup(settings: Settings) -> None:
     print(f"saved to {settings.agents_file}")
 
 
-def print_result(result: AnswerResult, driver: SessionDriver) -> None:
+def print_result(result: AnswerResult, runtime: Runtime) -> None:
     print(f"\n=== {STATUS_TEXT[result.status]} ===\n")
     if result.draft:
         print(result.draft.answer.strip())
@@ -99,36 +89,13 @@ def print_result(result: AnswerResult, driver: SessionDriver) -> None:
     if result.cost_cents is not None:
         print(f"\nCost at list prices: ${result.cost_cents / 100:.2f}")
     for role, session_id in result.sessions.items():
-        print(f"{role} session: {driver.console_url(session_id)}")
+        print(f"{role} session: {runtime.console_url(session_id)}")
 
 
 async def ask(settings: Settings, question: str) -> int:
-    deployment = Deployment.load(Path(settings.agents_file))
-    if deployment is None:
-        print(f"No agents yet: run `uv run researchdesk-agents setup` first ({settings.agents_file} is missing).")
-        return 2
-    retriever = Retriever(
-        store_from_settings(settings),
-        top_k=settings.search_top_k,
-        top_n=settings.rerank_top_n,
-        rerank_enabled=settings.rerank_enabled,
-    )
-    driver = SessionDriver(
-        make_client(settings), turn_timeout_s=settings.turn_timeout_s, workspace=settings.anthropic_workspace
-    )
-    async with connect_mcp(settings.mcp_url) as mcp:
-        mcp_tools = (await mcp.list_tools()).tools
-        desk = ResearchDesk(
-            driver,
-            deployment,
-            retriever=retriever,
-            mcp=mcp,
-            mcp_tools=mcp_tools,
-            today=settings.today(),
-            budget_cents=settings.session_budget_cents,
-        )
-        result = await desk.ask(question)
-    print_result(result, driver)
+    runtime = Runtime(settings)
+    result = await runtime.ask(question, print_progress)
+    print_result(result, runtime)
     return 0 if result.status in ("approved", "approved_after_revision") else 1
 
 
