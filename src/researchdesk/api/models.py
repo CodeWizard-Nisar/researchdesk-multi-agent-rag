@@ -3,12 +3,19 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..agents.schemas import Claim, Review
 
 RunStatus = Literal["queued", "running", "approved", "approved_after_revision", "not_approved", "failed", "interrupted"]
 FINISHED: frozenset[str] = frozenset({"approved", "approved_after_revision", "not_approved", "failed", "interrupted"})
+
+
+class Out(BaseModel):
+    """A response body. Every field is always sent, defaults included, so the schema marks them
+    all required and the app's types need no checks for missing fields."""
+
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
 
 class AskRequest(BaseModel):
@@ -20,20 +27,20 @@ class AskRequest(BaseModel):
         return v.strip() if isinstance(v, str) else v
 
 
-class SourceOut(BaseModel):
+class SourceOut(Out):
     id: str = Field(description="The id the answer cites, e.g. D1 or R2.")
     kind: Literal["document", "record"]
     label: str
     text: str
 
 
-class SessionOut(BaseModel):
+class SessionOut(Out):
     role: Literal["research", "reviewer"]
     id: str
     url: str = Field(description="The session in the Claude Console, with every tool call.")
 
 
-class RunEvent(BaseModel):
+class RunEvent(Out):
     """One step of a run, as the events stream sends it."""
 
     seq: int = Field(description="1, 2, 3, ... Send the last one you saw as Last-Event-ID to resume.")
@@ -52,7 +59,7 @@ class RunEvent(BaseModel):
     error: str | None = None
 
 
-class RunSummary(BaseModel):
+class RunSummary(Out):
     id: str
     question: str
     status: RunStatus
@@ -77,7 +84,7 @@ class RunFile(RunOut):
     events: list[RunEvent] = Field(default_factory=list)
 
 
-class Health(BaseModel):
+class Health(Out):
     status: Literal["ok"] = "ok"
     agents_ready: bool = Field(description="`researchdesk-agents setup` has been run.")
     mcp_reachable: bool
@@ -86,6 +93,6 @@ class Health(BaseModel):
     reviewer_model: str
 
 
-class ErrorBody(BaseModel):
+class ErrorBody(Out):
     code: str
     message: str

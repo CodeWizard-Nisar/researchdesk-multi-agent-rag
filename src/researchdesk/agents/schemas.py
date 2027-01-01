@@ -8,7 +8,7 @@ back to the agent as a tool error, and it fixes it in the same turn.
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .evidence import EvidenceLog
 
@@ -41,6 +41,9 @@ class DraftAnswer(BaseModel):
 
 
 class ClaimCheck(BaseModel):
+    # The web API sends reviews with every field; its schema says so (see api/models.py: Out).
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
     claim: int = Field(ge=1, description="The claim's number, counting from 1.")
     verdict: Literal["supported", "unsupported", "contradicted"]
     note: str = Field(
@@ -49,6 +52,8 @@ class ClaimCheck(BaseModel):
 
 
 class Review(BaseModel):
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
     verdict: Literal["approve", "revise"]
     checks: list[ClaimCheck] = Field(description="One check per claim, in claim order.")
     fixes: list[str] = Field(

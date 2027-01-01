@@ -4,7 +4,7 @@ A multi-agent RAG assistant over a company's internal knowledge. A **Research ag
 
 The company, its documents and its data are fake: **Halvora**, a small maker of smart home devices.
 
-> Work in progress. Done so far: the document corpus, chunking, and ingestion with filtered search and reranking, on a local store or Pinecone; the internal API and its MCP server; the two agents, on Claude Managed Agents, with a command line; the web API. The React app follows.
+> Work in progress. Done so far: the document corpus, chunking, and ingestion with filtered search and reranking, on a local store or Pinecone; the internal API and its MCP server; the two agents, on Claude Managed Agents, with a command line; the web API; the React app.
 
 ## The corpus
 
@@ -156,6 +156,29 @@ A run ends as `approved`, `approved_after_revision`, `not_approved` (it still ha
 
 Settings: `API_HOST` and `API_PORT`; `MAX_CONCURRENT_RUNS` (2) and `MAX_QUEUED_RUNS` (10), which bound what a burst of questions can spend; `CORS_ORIGINS` (the React dev server by default); `API_TOKEN`, which when set makes every call except `/api/health` require `Authorization: Bearer <token>`. The server listens on localhost only by default. Every question spends Claude credits, so set `API_TOKEN` before you open it up to anyone else.
 
+## Web app
+
+A React app in [`web/`](web/) (Vite, TypeScript). Ask a question, watch the agents work, and read the answer with its sources and the reviewer's checks.
+
+```bash
+uv run researchdesk-api           # the web API, on port 8200
+cd web && npm install && npm run dev   # http://localhost:5173
+```
+
+- **Ask:** a question, or one of the examples, each set up by a demo record above. The page says when the agents are not set up or the internal API is down.
+- **Progress, live:** each stage (research, review, revision, second review), each tool call in words ("Looked up the tier of customer C-1050 on 2026-12-20") with the source ids it returned or its error, and a link to each agent session in the Claude Console. It follows the run's events stream, and after a dropped connection it resumes where it stopped.
+- **The answer:** each citation is a button that opens its source: a document passage, or a record as JSON. Below it, every claim with its sources and the reviewer's verdict, then each review with the fixes it asked for.
+- **Recent questions** in the sidebar; each run has its own link (`#/runs/<id>`).
+
+In development Vite proxies `/api` to the web API, so the browser sees one origin (`API_PROXY_TARGET` points the proxy at another address). To call an API elsewhere, build with `VITE_API_URL` set and add the app's address to that API's `CORS_ORIGINS`. When the API sets `API_TOKEN`, the app asks for it and keeps it in the browser's local storage.
+
+The app's types come from the API's OpenAPI schema, so a change to the API's models shows up as a type error. After changing them:
+
+```bash
+uv run researchdesk-openapi       # writes web/openapi.json (a test fails when it is out of date)
+cd web && npm run types           # regenerates src/api/schema.d.ts
+```
+
 ## Tests
 
 ```bash
@@ -164,6 +187,7 @@ RUN_MODEL_TESTS=1 uv run pytest -m models  # retrieval quality with the real loc
 RUN_LIVE_TESTS=1 uv run pytest -m live     # smoke test against your Pinecone index (2 rerank requests)
 uv run ruff check . && uv run ruff format --check .
 cd services/internal-api && uv run pytest     # internal API and MCP server
+cd web && npm test && npm run typecheck && npm run lint   # the React app
 ```
 
 ## License

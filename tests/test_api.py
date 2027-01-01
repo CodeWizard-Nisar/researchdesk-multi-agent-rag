@@ -254,3 +254,25 @@ async def test_cors_allows_the_configured_origin_only(tmp_path, origin, allowed)
     _, client = make(tmp_path, FakeBackend())
     response = await client.options("/api/runs", headers={"Origin": origin, "Access-Control-Request-Method": "POST"})
     assert (response.headers.get("access-control-allow-origin") == origin) is allowed
+
+
+def test_openapi_file_is_up_to_date():
+    """web/openapi.json is what the React app's types come from: regenerate it after changing the API."""
+    from researchdesk.api.openapi import openapi_json
+
+    path = Path(__file__).parents[1] / "web" / "openapi.json"
+    assert path.read_text(encoding="utf-8") == openapi_json(), (
+        "run `uv run researchdesk-openapi`, then `npm run types` in web/"
+    )
+
+
+def test_openapi_describes_the_events_stream():
+    from researchdesk.api.openapi import openapi_json
+
+    schema = json.loads(openapi_json())
+    responses = schema["paths"]["/api/runs/{run_id}/events"]["get"]["responses"]
+    data = responses["200"]["content"]["text/event-stream"]["itemSchema"]["properties"]["data"]
+    assert data["oneOf"] == [{"$ref": "#/components/schemas/RunEvent"}, {"$ref": "#/components/schemas/RunOut"}]
+    assert "application/json" in responses["404"]["content"]
+    run_out = schema["components"]["schemas"]["RunOut"]
+    assert set(run_out["required"]) == set(run_out["properties"])  # every field is always sent

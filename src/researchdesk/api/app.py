@@ -16,7 +16,7 @@ import hmac
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -25,11 +25,42 @@ from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from ..config import Settings, get_settings
-from .models import AskRequest, ErrorBody, Health, RunOut, RunSummary
+from .models import AskRequest, ErrorBody, Health, RunEvent, RunOut, RunSummary
 from .runs import Backend, Executor, QueueFull, Run, RunStore
 
 VERSION = "0.1.0"
 ERRORS = {401: {"model": ErrorBody}, 404: {"model": ErrorBody}}
+EVENTS_PATH = "/api/runs/{run_id}/events"
+
+
+def document_events(schema: dict[str, Any]) -> None:
+    """FastAPI describes a server-sent event's data as a plain string. Say what it is (a RunEvent,
+    then a RunOut in the last, `result`, event), so the React app's types cover the stream, and
+    mark the stream's errors as the JSON they are."""
+    ref = "#/components/schemas/{model}"
+    schema["components"]["schemas"]["RunEvent"] = RunEvent.model_json_schema(ref_template=ref, mode="serialization")
+    responses = schema["paths"][EVENTS_PATH]["get"]["responses"]
+    responses["200"] = {
+        "description": "Server-sent events: each RunEvent in order, then one `result` event with the RunOut.",
+        "content": {
+            "text/event-stream": {
+                "itemSchema": {
+                    "type": "object",
+                    "required": ["event", "data"],
+                    "properties": {
+                        "event": {"type": "string", "enum": ["status", "stage", "session", "tool", "result"]},
+                        "id": {"type": "string", "description": "The RunEvent's seq. The result event has none."},
+                        "data": {
+                            "oneOf": [{"$ref": ref.format(model="RunEvent")}, {"$ref": ref.format(model="RunOut")}]
+                        },
+                    },
+                }
+            }
+        },
+    }
+    for code in ("401", "404"):
+        content = responses[code]["content"]
+        responses[code]["content"] = {"application/json": content.pop("text/event-stream")}
 
 
 def error(status: int, code: str, message: str) -> HTTPException:
@@ -55,6 +86,14 @@ def create_app(settings: Settings, backend: Backend, *, store: RunStore | None =
         lifespan=lifespan,
     )
     app.state.executor = executor
+    default_openapi = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        if app.openapi_schema is None:
+            document_events(default_openapi())
+        return app.openapi_schema  # type: ignore[return-value]
+
+    app.openapi = openapi  # type: ignore[method-assign]
     app.state.store = store
     app.add_middleware(
         CORSMiddleware,
@@ -116,7 +155,7 @@ def create_app(settings: Settings, backend: Backend, *, store: RunStore | None =
     async def read_run(run_id: str) -> RunOut:
         return get_run(run_id).data
 
-    @app.get("/api/runs/{run_id}/events", response_class=EventSourceResponse, dependencies=guarded, responses=ERRORS)
+    @app.get(EVENTS_PATH, response_class=EventSourceResponse, dependencies=guarded, responses=ERRORS)
     async def run_events(
         # A dependency, so an unknown id is a 404 before the stream starts.
         run: Annotated[Run, Depends(get_run)],
