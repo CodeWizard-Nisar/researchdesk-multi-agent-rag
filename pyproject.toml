@@ -8,8 +8,10 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=2.25.0",
     "chromadb>=1.5.9",
     "fastembed>=0.10.1",
+    "mcp>=2.4.1",
     "pinecone>=11.1.0",
     "pydantic>=2.13",
     "pydantic-settings>=2.16",
@@ -19,6 +21,7 @@ dependencies = [
 [project.scripts]
 researchdesk-corpus = "researchdesk.corpus.generate:main"
 researchdesk-ingest = "researchdesk.ingest:main"
+researchdesk-agents = "researchdesk.agents.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]

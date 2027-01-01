@@ -32,3 +32,6 @@ runs/
 # Local vector store and model cache
 .chroma/
 .cache/
+
+# Managed Agents ids written by `researchdesk-agents setup`
+.agents.json

@@ -4,7 +4,7 @@ A multi-agent RAG assistant over a company's internal knowledge. A **Research ag
 
 The company, its documents and its data are fake: **Halvora**, a small maker of smart home devices.
 
-> Work in progress. Done so far: the document corpus, chunking, and ingestion with filtered search and reranking, on a local store or Pinecone. The internal API and MCP server, the two agents, the API and the React app follow.
+> Work in progress. Done so far: the document corpus, chunking, and ingestion with filtered search and reranking, on a local store or Pinecone; the internal API and its MCP server; the two agents, on Claude Managed Agents, with a command line. The web API and the React app follow.
 
 ## The corpus
 
@@ -93,10 +93,49 @@ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:8101/mcp --transport 
 
 For a local client over stdio (the API must still be running), the command is `uv --directory services/internal-api run halvora-mcp --transport stdio`. Settings: `INTERNAL_API_URL`, `INTERNAL_API_TOKEN` (optional bearer token; the MCP server sends it), `HALVORA_AS_OF` (pin "today" for the fake data), `MCP_ALLOWED_HOSTS` (when the server is not on localhost).
 
+## The agents
+
+Both agents run on [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) (beta): Anthropic runs each agent's loop, and this app runs the tools.
+
+| | Research agent | QA Reviewer |
+|---|---|---|
+| Model | Claude Opus 5.6, effort `high` | Claude Sonnet 5.6, effort `medium` |
+| Tools | `search_documents`, the four MCP tools, `submit_answer` | `submit_review` |
+| Job | Find the evidence, answer with a citation after every statement | Check each claim against the sources it cites: supported, unsupported or contradicted |
+
+```
+question ─▶ Research agent ──draft──▶ QA Reviewer ──approve──▶ answer
+                  ▲                         │
+                  └──────── fixes ──────────┘   once; a second "revise" goes out marked not approved
+```
+
+- **Custom tools, run here.** Anthropic can't reach the vector store or the MCP server on your machine, so each is a custom tool: the session asks for a call, this app runs it (the SDK's session tool runner) and sends the result back. The MCP tools' definitions come from the MCP server itself, so the agent always sees the server's current schemas. All the tools are read-only, so none of them waits for approval.
+- **Source ids.** Every passage and record a tool returns gets a short id (D1, D2 for documents, R1, R2 for records). The answer cites them, and `submit_answer` rejects a draft that cites an id no tool returned, before any model looks at it.
+- **Structured output.** Each agent submits through a tool whose input schema is a Pydantic model (`DraftAnswer`, `Review`), and the app validates it. A bad submission goes back to the agent as a tool error, and it fixes it in the same turn.
+- **Separate sessions.** The reviewer sees only the question, the draft and the full text of the cited sources, not the Research agent's reasoning. The research → review → revise loop is in code, so "sent back at most once" always holds.
+- **Limits.** Each session has a hard budget (`SESSION_BUDGET_CENTS`, default $2.00 at list prices) and each turn a time limit (`TURN_TIMEOUT_S`, default 600 s).
+
+The reviewer is a second pass over every answer, so every question costs a reviewer session on top of the research session, and a third turn and a second review when it sends the answer back. `researchdesk-agents ask` prints what each question cost, at list prices.
+
+Set up once, with the internal API and the MCP server running (see above):
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+uv run researchdesk-agents setup
+```
+
+`setup` creates a Managed Agents environment and the two agents, and saves their ids in `.agents.json`. Run it again after changing a prompt, a tool or a model: it updates the same agents in place, and each change becomes a new agent version. Then ask:
+
+```bash
+uv run researchdesk-agents ask "Can the customer on order 1077 still return their doorbell, and on what terms?"
+```
+
+It prints the answer with its sources, each review's verdict and fixes, the cost, and a link to each session in the Claude Console, where you can replay every tool call. Claude Opus 5.6 needs 30-day data retention on your Anthropic account. To use other models, set `RESEARCH_MODEL` or `REVIEWER_MODEL` and run `setup` again.
+
 ## Tests
 
 ```bash
-uv run pytest                              # unit tests; no models, no network
+uv run pytest                              # unit tests; no models, no network (the agents run against fakes)
 RUN_MODEL_TESTS=1 uv run pytest -m models  # retrieval quality with the real local models
 RUN_LIVE_TESTS=1 uv run pytest -m live     # smoke test against your Pinecone index (2 rerank requests)
 uv run ruff check . && uv run ruff format --check .

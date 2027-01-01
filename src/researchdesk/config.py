@@ -1,8 +1,11 @@
+from datetime import date
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 
 class Settings(BaseSettings):
@@ -41,6 +44,29 @@ class Settings(BaseSettings):
     pinecone_region: str = "us-east-1"
     embed_model: str = "llama-text-embed-v2"
     rerank_model: str = "bge-reranker-v2-m3"
+
+    # --- Agents (Claude Managed Agents) ----------------------------------------------
+    # Optional: without it the SDK uses ANTHROPIC_API_KEY from the environment or an `ant auth login` profile.
+    anthropic_api_key: SecretStr | None = None
+    research_model: str = "claude-opus-5-6"
+    research_effort: Effort = "high"
+    reviewer_model: str = "claude-sonnet-5-6"
+    reviewer_effort: Effort = "medium"
+    # Where `researchdesk-agents setup` stores the environment and agent ids it created.
+    agents_file: str = ".agents.json"
+    # A hard cap on each session's spend at list prices, in US cents.
+    session_budget_cents: int = Field(default=200, ge=1)
+    turn_timeout_s: float = Field(default=600, gt=0)
+    # For the Console links printed after each run; the id of the workspace your API key belongs to.
+    anthropic_workspace: str = "default"
+
+    # --- Internal API over MCP -------------------------------------------------------
+    mcp_url: str = "http://127.0.0.1:8101/mcp"
+    # "Today" for the agents. Set it to the same HALVORA_AS_OF the internal API uses, if you pin that.
+    as_of: date | None = Field(default=None, validation_alias=AliasChoices("HALVORA_AS_OF", "AS_OF"))
+
+    def today(self) -> date:
+        return self.as_of or date.today()
 
 
 @lru_cache
